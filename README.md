@@ -30,7 +30,7 @@ Der Nextcloud-Client schreibt Namen und Position bei jedem Start neu. Mit „Än
 
 ## Grenzen
 
-- Über den angehefteten Ordnern zeigt Windows nur eine Cloud, die zweite rutscht nach unten. „Clouds anheften“ stellt alle in den Block der angehefteten Ordner. Dort lassen sie sich frei ziehen, haben aber keinen Aufklapp-Pfeil und tragen den Namen des Ordners.
+- Mehrere Clouds zeigt Windows nicht gemeinsam über den angehefteten Ordnern. Das Tool führt sie deshalb darunter. Bleibt im Explorer trotzdem eine oben hängen, die Reihenfolge der Clouds tauschen. „Clouds anheften“ stellt alle in den Block der angehefteten Ordner. Dort lassen sie sich frei ziehen, haben aber keinen Aufklapp-Pfeil und tragen den Namen des Ordners.
 - „Dieser PC“ behält seinen Platz, andere Einträge können davor oder dahinter stehen.
 - Der Block mit den angehefteten Ordnern (Desktop, Downloads …) hat einen festen Platz. Einträge können darüber oder darunter stehen. Die Ordner darin sortierst du im Explorer selbst.
 - USB-Laufwerke, die Windows zusätzlich unten anzeigt, lassen sich nicht verschieben.

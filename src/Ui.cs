@@ -287,7 +287,24 @@ namespace ExplorerShorts
         {
             if (from == to || to < 0 || to >= Rows.Count) return;
             var r = Rows[from]; Rows.RemoveAt(from); Rows.Insert(to, r);
-            if (PcAboveDivider()) { Rows.RemoveAt(to); Rows.Insert(from, r); return; } sel = to; Show(to); Fire();
+            if (PcAboveDivider()) { Rows.RemoveAt(to); Rows.Insert(from, r); return; }
+            sel = to; Settle(); Show(sel); Fire();
+        }
+
+        /// <summary>
+        /// Bei mehreren Clouds hält der Explorer sie nicht gemeinsam über den angehefteten Ordnern.
+        /// Die Liste zeigt sie deshalb dort, wo sie landen: direkt darunter.
+        /// </summary>
+        public void Settle()
+        {
+            var clouds = Rows.Where(r => !r.Divider && r.E.Kind == Kind.Cloud && r.Visible).ToList();
+            int cut = Rows.FindIndex(r => r.Divider);
+            var up = Rows.Take(cut).Where(clouds.Contains).ToList();
+            if (clouds.Count < 2 || up.Count == 0) return;
+            var picked = sel >= 0 && sel < Rows.Count ? Rows[sel] : null;
+            foreach (var r in up) Rows.Remove(r);
+            Rows.InsertRange(Rows.FindIndex(r => r.Divider) + 1, up);
+            if (picked != null) sel = Rows.IndexOf(picked);
         }
 
         // "Dieser PC" lässt Windows nicht über die angehefteten Ordner.
@@ -305,7 +322,7 @@ namespace ExplorerShorts
             else if (r.Bottom > y + p.ClientSize.Height) p.AutoScrollPosition = new Point(0, r.Bottom - p.ClientSize.Height);
         }
 
-        void Toggle(int i) { Rows[i].Visible = !Rows[i].Visible; if (Rows[i].Visible) Rows[i].InPins = false; Fire(); }
+        void Toggle(int i) { Rows[i].Visible = !Rows[i].Visible; if (Rows[i].Visible) Rows[i].InPins = false; Settle(); Fire(); }
 
         protected override bool IsInputKey(Keys k)
         {
@@ -520,6 +537,7 @@ namespace ExplorerShorts
                 });
             }
             if (!divider) list.Rows.Add(new Row());
+            list.Settle();
             startOrder = Order();
             var pc = config.Find(Nav.ThisPc);
             forceOrder = pc != null && pc.Sort.HasValue; // Reihenfolge aus Version 1.0 neu schreiben
@@ -538,10 +556,8 @@ namespace ExplorerShorts
             apply.Enabled = d && !busy;
             reset.Enabled = !busy && config.Items.Count > 0;
             server.Visible = ServerPlan().Count > 0;
-            int cut = list.Rows.FindIndex(r => r.Divider);
             pin.Visible = Clouds().Count() > 1;
-            bool two = list.Rows.Take(cut).Count(r => r.E.Kind == Kind.Cloud && r.Visible) > 1;
-            if (!busy) status.Text = two ? "Oben zeigt Windows nur eine Cloud" : d ? "Noch nicht übernommen" : "";
+            if (!busy) status.Text = d ? "Noch nicht übernommen" : Clouds().Count() > 1 ? "Mehrere Clouds stehen immer unten" : "";
         }
 
         IEnumerable<Row> Clouds() { return list.Rows.Where(r => !r.Divider && r.E.Kind == Kind.Cloud && r.Visible); }
@@ -617,7 +633,7 @@ namespace ExplorerShorts
                 {
                     r.IconReset = true; r.Icon = cfg.OrigIcon; r.Image = Icons.FromResource(r.Icon); list.Invalidate(); UpdateState();
                 });
-            m.Items.Add(r.Visible ? "Ausblenden" : "Einblenden", null, (s, e) => { r.Visible = !r.Visible; if (r.Visible) r.InPins = false; list.Invalidate(); UpdateState(); });
+            m.Items.Add(r.Visible ? "Ausblenden" : "Einblenden", null, (s, e) => { r.Visible = !r.Visible; if (r.Visible) r.InPins = false; list.Settle(); list.Invalidate(); UpdateState(); });
             if (r.E.Kind == Kind.Cloud && !r.InPins)
                 m.Items.Add("Bei den angehefteten Ordnern zeigen", null, (s, e) => { r.InPins = true; r.Visible = false; list.Invalidate(); UpdateState(); });
             if (r.E.Kind == Kind.Own)
