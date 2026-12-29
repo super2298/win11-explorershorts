@@ -30,7 +30,7 @@ Der Nextcloud-Client schreibt Namen und Position bei jedem Start neu. Mit „Än
 
 ## Grenzen
 
-- Nextcloud-Ordner mit virtuellen Dateien meldet der Client als Cloud-Anbieter an. Solche Einträge schiebt der Explorer unter die angehefteten Ordner. Ziehst du sie im Tool nach oben, blendet es den Original-Eintrag aus und legt einen eigenen auf denselben Ordner an.
+- Nextcloud-Ordner mit virtuellen Dateien meldet der Client als Cloud-Anbieter an. Solche Einträge schiebt der Explorer unter die angehefteten Ordner. Ziehst du sie im Tool nach oben, blendet es den Original-Eintrag aus und legt einen eigenen an. Er führt über eine Verknüpfung (Junction) unter `%LOCALAPPDATA%\ExplorerShorts.Links` in denselben Ordner, weil der Explorer die Cloud sonst am Pfad erkennt.
 - „Clouds anheften“ stellt alle in den Block der angehefteten Ordner. Dort haben sie keinen Aufklapp-Pfeil und tragen den Namen des Ordners.
 - „Dieser PC“ behält seinen Platz, andere Einträge können davor oder dahinter stehen.
 - Der Block mit den angehefteten Ordnern (Desktop, Downloads …) hat einen festen Platz. Einträge können darüber oder darunter stehen. Die Ordner darin sortierst du im Explorer selbst.

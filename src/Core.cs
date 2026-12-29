@@ -260,11 +260,52 @@ namespace ExplorerShorts
             return Ordered(list);
         }
 
+        // Der Explorer erkennt am Ordnerpfad, dass eine Cloud dahintersteckt, und schiebt den Eintrag nach unten.
+        // Der Stellvertreter zeigt deshalb auf eine Verknüpfung (Junction) zum selben Ordner.
+        // Sie liegt bewusst nicht im Programmordner, damit beim Deinstallieren nichts rekursiv hineinlöscht.
+        public static string LinkPath(ItemConfig i)
+        {
+            string root = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ExplorerShorts.Links");
+            return System.IO.Path.Combine(System.IO.Path.Combine(root, i.Proxy.Trim('{', '}').Substring(0, 8)), System.IO.Path.GetFileName(i.Path.TrimEnd('\\', '/')));
+        }
+
+        static bool IsLink(string p)
+        {
+            try { return Directory.Exists(p) && (File.GetAttributes(p) & FileAttributes.ReparsePoint) != 0; }
+            catch (Exception) { return false; }
+        }
+
+        public static Action<string, string> MakeLink = (link, target) =>
+        {
+            var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                System.IO.Path.Combine(Environment.SystemDirectory, "cmd.exe"), "/d /c mklink /J \"" + link + "\" \"" + target + "\"")
+                { UseShellExecute = false, CreateNoWindow = true });
+            p.WaitForExit(10000);
+        };
+
+        static void EnsureLink(ItemConfig i)
+        {
+            string link = LinkPath(i);
+            if (IsLink(link)) return;
+            Directory.CreateDirectory(System.IO.Path.GetDirectoryName(link));
+            MakeLink(link, i.Path);
+            if (!IsLink(link)) throw new IOException("Die Verknüpfung auf den Ordner ließ sich nicht anlegen.");
+        }
+
+        /// <summary>Entfernt nur die Verknüpfung, nie den Inhalt des Ordners dahinter.</summary>
+        static void DeleteLink(ItemConfig i)
+        {
+            string link = LinkPath(i);
+            if (!IsLink(link)) return;
+            Directory.Delete(link, false);
+            try { Directory.Delete(System.IO.Path.GetDirectoryName(link), false); } catch (IOException) { }
+        }
+
         static ItemConfig ProxyOf(ItemConfig i)
         {
             return new ItemConfig
             {
-                Id = "own:" + i.Proxy, Kind = Kind.Own, Clsid = i.Proxy, Path = i.Path, Name = i.Name ?? i.OrigName ?? System.IO.Path.GetFileName(i.Path),
+                Id = "own:" + i.Proxy, Kind = Kind.Own, Clsid = i.Proxy, Path = IsLink(LinkPath(i)) ? LinkPath(i) : i.Path, Name = i.Name ?? i.OrigName ?? System.IO.Path.GetFileName(i.Path),
                 Icon = i.Icon ?? i.OrigIcon, Sort = i.Sort ?? 0x41, Visible = i.Visible ?? true
             };
         }
@@ -350,6 +391,13 @@ namespace ExplorerShorts
             }
         }
 
+        static bool WriteTarget(ItemConfig i)
+        {
+            using (var u = Hkcu())
+                return Set(u, Classes + i.Clsid + @"\Instance\InitPropertyBag", "TargetFolderPath", i.Path, RegistryValueKind.String) |
+                       Set(u, ClassesWow + i.Clsid + @"\Instance\InitPropertyBag", "TargetFolderPath", i.Path, RegistryValueKind.String);
+        }
+
         static void CreateOwn(ItemConfig i)
         {
             using (var u = Hkcu())
@@ -415,6 +463,9 @@ namespace ExplorerShorts
         public static bool Apply(Config c, List<string> errors)
         {
             bool ch = false;
+            foreach (var i in c.Items.Where(x => x.Proxy != null && Directory.Exists(x.Path)))
+                try { EnsureLink(i); }
+                catch (Exception ex) { if (errors != null) errors.Add((i.Name ?? i.Path) + ": " + ex.Message); }
             var now = Scan();
             foreach (var i in c.Items.Concat(c.Items.Where(x => x.Proxy != null && Directory.Exists(x.Path)).Select(ProxyOf)))
             {
@@ -423,6 +474,7 @@ namespace ExplorerShorts
                     string clsid = Resolve(i, now);
                     if (clsid == null) continue;
                     if (i.Kind == Kind.Own && !now.Any(x => x.Id == i.Id)) { CreateOwn(i); ch = true; }
+                    if (i.Kind == Kind.Own) ch |= WriteTarget(i);
                     if (!string.IsNullOrEmpty(i.Name)) ch |= WriteName(i, clsid, i.Name);
                     if (!string.IsNullOrEmpty(i.Icon)) ch |= WriteIcon(i, clsid, i.Icon);
                     if (i.Sort.HasValue) ch |= WriteDword(i, clsid, SortName, i.Sort.Value);
@@ -463,7 +515,7 @@ namespace ExplorerShorts
                 try
                 {
                     if (i.Kind == Kind.Own) { DeleteOwn(i.Clsid); continue; }
-                    if (i.Proxy != null) DeleteOwn(i.Proxy);
+                    if (i.Proxy != null) { DeleteOwn(i.Proxy); DeleteLink(i); }
                     if (i.InPins && !Pins.Set(i.Path, false)) errors.Add(i.Path + ": bitte im Explorer selbst lösen (Rechtsklick)");
                     string clsid = Resolve(i, now);
                     if (clsid == null || !i.HasOrig) continue;
