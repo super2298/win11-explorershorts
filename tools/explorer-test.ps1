@@ -1,7 +1,7 @@
 # Probiert aus, wo der Explorer verschiedene Eintraege in der Seitenleiste anzeigt.
-# Legt dafuer kurz Testeintraege an, startet den Explorer mehrmals neu und raeumt danach wieder auf.
+# Legt dafuer kurz Testeintraege an, startet den Explorer zweimal neu und raeumt danach wieder auf.
 # Fotografiert jeweils nur den linken Teil des Explorer-Fensters.
-# Ergebnis: test.txt und test-0.png bis test-9.png in %APPDATA%\ExplorerShorts (das Skript laedt nichts hoch)
+# Ergebnis: test.txt und test-0.png in %APPDATA%\ExplorerShorts (das Skript laedt nichts hoch)
 & {
     $ErrorActionPreference = 'Stop'
     Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
@@ -13,7 +13,8 @@
     $hide = 'HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel'
     $pin = 'System.IsPinnedToNameSpaceTree'
     $link = Join-Path $env:LOCALAPPDATA 'ExplorerShorts\testlink'
-    $ids = '{E5E5E5E5-0001-4000-8000-000000000001}', '{E5E5E5E5-0002-4000-8000-000000000002}'
+    $ids = 1..7 | ForEach-Object { '{E5E5E5E5-000' + $_ + '-4000-8000-000000000001}' }
+    $links = $link, "${link}-sym"
     $R = [Microsoft.Win32.Registry]
     $script:lines = New-Object System.Collections.ArrayList
 
@@ -126,7 +127,7 @@ public static class EsShot {
     $before = @{}
     foreach ($id in $vfs.Clsid, $vfs.Proxy, $plain.Clsid) { $before[$id] = $R::GetValue("$cls\$id", $pin, $null) }
 
-    Write-Host 'Der Test dauert ungefaehr drei Minuten. Taskleiste und Explorer verschwinden dabei mehrmals kurz.' -ForegroundColor Cyan
+    Write-Host 'Der Test dauert ungefaehr 30 Sekunden. Taskleiste und Explorer verschwinden dabei zweimal kurz.' -ForegroundColor Cyan
     Write-Host 'Bitte solange nichts anklicken.' -ForegroundColor Cyan
     Get-Process ExplorerShorts -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Stop-Process -Force
     Start-Process $exe '--stop' -Wait
@@ -141,41 +142,33 @@ public static class EsShot {
         foreach ($k in Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\SyncRootManager' -ErrorAction SilentlyContinue) {
             Note ("SyncRoot {0} '{1}' CLSID={2}" -f ($k.PSChildName -split '!')[0], $k.GetValue('DisplayNameResource'), $k.GetValue('NamespaceCLSID'))
         }
-        $p = $env:PUBLIC
-
-        Round '0 Ist-Zustand'
+        # Alle Varianten gleichzeitig, vor Superserver einsortiert
+        New-Item -ItemType Junction -Path $links[0] -Target $vfs.Path | Out-Null
+        $sym = $true
+        try { New-Item -ItemType SymbolicLink -Path $links[1] -Target $vfs.Path | Out-Null } catch { $sym = $false; Note "Symlink: $($_.Exception.Message)" }
         SetPin $vfs.Clsid 0; SetPin $vfs.Proxy 0
-        Round '1 Abacab und Vertreter aus'
-        AddEntry $ids[0] 'ES-Test1' $p 0x3F
-        Round '2 normaler Ordner, vor Superserver'
-        AddEntry $ids[0] 'ES-Test1' $p 0x41
-        Round '3 normaler Ordner, nach Superserver'
-        SetPin $plain.Clsid 0
-        Round '4 normaler Ordner allein'
-        AddEntry $ids[1] 'ES-Test2' $env:ProgramData 0x42
-        Round '5 zwei normale Ordner, Superserver aus'
-        DropEntries
-        AddEntry $ids[0] 'ES-Test1' $vfs.Path 0x3F
-        Round '6 Abacab-Pfad allein'
-        New-Item -ItemType Junction -Path $link -Target $vfs.Path | Out-Null
-        AddEntry $ids[0] 'ES-Test1' $link 0x3F
-        Round '7 Verknuepfung auf Abacab allein'
-        SetPin $plain.Clsid 1
-        Round '8 Verknuepfung auf Abacab, vor Superserver'
-        AddEntry $ids[0] 'ES-Test1' $link 0x41
-        Round '9 Verknuepfung auf Abacab, nach Superserver'
+        AddEntry $ids[0] 'T1 normaler Ordner' $env:PUBLIC 0x3F
+        AddEntry $ids[1] 'T2 Abacab direkt' $vfs.Path 0x3F
+        AddEntry $ids[2] 'T3 Junction' $links[0] 0x3F
+        if ($sym) { AddEntry $ids[3] 'T4 Symlink' $links[1] 0x3F }
+        AddEntry $ids[5] 'T6 langer Pfad' ('\\?\' + $vfs.Path) 0x3F
+        AddEntry $ids[6] 'T7 Ordner mit 42' $env:PUBLIC 0x42
+        Round '0 alle Varianten'
     }
     catch { Note "FEHLER: $($_.Exception.Message) (Zeile $($_.InvocationInfo.ScriptLineNumber))" }
     finally {
         Write-Host ''
         Write-Host 'Raeume auf ...'
         DropEntries
-        # Loescht nur die Verknuepfung, nie den Inhalt des Ordners dahinter.
-        if (Test-Path -LiteralPath $link) { [System.IO.Directory]::Delete($link, $false) }
         foreach ($id in $before.Keys) { if ($null -ne $before[$id]) { SetPin $id $before[$id] } }
         [System.IO.File]::WriteAllLines($out, [string[]]$script:lines)
         Start-Process $exe '--agent'
         RestartShell
+        # Loescht nur die Verknuepfung, nie den Inhalt des Ordners dahinter.
+        foreach ($l in $links) {
+            try { if ([System.IO.Directory]::Exists($l)) { [System.IO.Directory]::Delete($l, $false) } }
+            catch { Write-Host "Verknuepfung blieb liegen: $l" -ForegroundColor Yellow }
+        }
         Write-Host 'Fertig. Alles ist wieder wie vorher.' -ForegroundColor Green
         Write-Host "Ergebnis: $out"
     }
