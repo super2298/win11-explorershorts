@@ -24,6 +24,8 @@ namespace ExplorerShorts
         public string Icon { get; set; }
         public int? Sort { get; set; }
         public bool? Visible { get; set; }
+        /// <summary>Steht statt als eigener Eintrag bei den angehefteten Ordnern.</summary>
+        public bool InPins { get; set; }
         // Werte vor der ersten Änderung, für "Zurücksetzen"
         public bool HasOrig { get; set; }
         public string OrigName { get; set; }
@@ -400,6 +402,24 @@ namespace ExplorerShorts
             return ch;
         }
 
+        /// <summary>
+        /// "Dieser PC" steht fest (Windows beachtet einen eigenen Wert dort nicht). Alles davor
+        /// bekommt kleinere, alles danach größere Werte. Frühere Versionen haben ihn überschrieben.
+        /// </summary>
+        public static void FreeThisPc(Config c)
+        {
+            var i = c.Find(ThisPc);
+            if (i == null || !i.Sort.HasValue) return;
+            using (var u = Hkcu()) Restore(u, Classes + ThisPc, SortName, i.OrigSort);
+            i.Sort = null;
+        }
+
+        /// <summary>Sortierwert unterhalb der angehefteten Ordner. pc = Position von "Dieser PC" in dieser Rubrik.</summary>
+        public static int BottomSort(int pos, int pc)
+        {
+            return pos < pc ? Math.Max(BottomStart, 0x4F - (pc - 1 - pos)) : 0x58 + 2 * (pos - pc - 1);
+        }
+
         public static void ResetAll(Config c, List<string> errors)
         {
             var now = Scan();
@@ -408,6 +428,7 @@ namespace ExplorerShorts
                 try
                 {
                     if (i.Kind == Kind.Own) { DeleteOwn(i.Clsid); continue; }
+                    if (i.InPins && !Pins.Set(i.Path, false)) errors.Add(i.Path + ": bitte im Explorer selbst lösen (Rechtsklick)");
                     string clsid = Resolve(i, now);
                     if (clsid == null || !i.HasOrig) continue;
                     using (var u = Hkcu())
@@ -473,6 +494,42 @@ namespace ExplorerShorts
                 sb.AppendLine(string.Format("0x{0:X} {1} {2} \"{3}\" {4} {5} CloudAPI={6}", e.Sort, e.Visible ? "an " : "aus", e.Kind, e.Name, e.Clsid,
                                             e.Path, SyncRootFor(e.Clsid) != null));
             return sb.ToString();
+        }
+    }
+
+    /// <summary>Angeheftete Ordner (Schnellzugriff), über die Shell von Windows.</summary>
+    public static class Pins
+    {
+        public static Func<string, bool, bool> Set = SetShell;
+
+        static dynamic Find(dynamic shell, string path)
+        {
+            dynamic home = shell.NameSpace("shell:::{679f85cb-0220-4080-b29b-5540cc05aab6}");
+            if (home == null) return null;
+            foreach (dynamic f in home.Items())
+                if (string.Equals((string)f.Path, path, StringComparison.OrdinalIgnoreCase) && object.Equals(f.ExtendedProperty("System.Home.IsPinned"), true))
+                    return f;
+            return null;
+        }
+
+        /// <summary>Heftet an oder löst. true erst, wenn Windows den neuen Zustand bestätigt.</summary>
+        static bool SetShell(string path, bool on)
+        {
+            try
+            {
+                dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application"));
+                dynamic now = Find(shell, path);
+                if ((now != null) == on) return true;
+                if (on) shell.NameSpace(path).Self.InvokeVerb("pintohome");
+                else now.InvokeVerb("unpinfromhome");
+                for (int i = 0; i < 25; i++)
+                {
+                    System.Threading.Thread.Sleep(200);
+                    if ((Find(shell, path) != null) == on) return true;
+                }
+            }
+            catch (Exception) { }
+            return false;
         }
     }
 }

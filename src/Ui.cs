@@ -116,10 +116,10 @@ namespace ExplorerShorts
     {
         public Entry E;             // null = Trennzeile "Angeheftete Ordner"
         public string Name, Icon;
-        public bool Visible, IsNew, NameReset, IconReset;
+        public bool Visible, IsNew, NameReset, IconReset, InPins, WasInPins;
         public Bitmap Image;
         public bool Divider { get { return E == null; } }
-        public bool Changed { get { return !Divider && (IsNew || NameReset || IconReset || Name != E.Name || Icon != E.Icon || Visible != E.Visible); } }
+        public bool Changed { get { return !Divider && (IsNew || NameReset || IconReset || Name != E.Name || Icon != E.Icon || Visible != E.Visible || InPins != WasInPins); } }
     }
 
     /// <summary>Liste mit Ziehen, Umbenennen und Auge.</summary>
@@ -211,7 +211,7 @@ namespace ExplorerShorts
                 else TextRenderer.DrawText(g, "\uE8B7", glyph, ir, Theme.Sub, Center);
 
                 int tx = r.X + S(76), tw = r.Width - S(76) - S(98);
-                string line2 = !row.Visible ? "Ausgeblendet" : row.E.Path;
+                string line2 = row.InPins ? "Steht bei den angehefteten Ordnern" : !row.Visible ? "Ausgeblendet" : row.E.Path;
                 bool two = !string.IsNullOrEmpty(line2);
                 TextRenderer.DrawText(g, row.Name, Font, new Rectangle(tx, two ? r.Y + S(7) : r.Y, tw, two ? S(22) : r.Height), text, LeftMid);
                 if (two) TextRenderer.DrawText(g, line2, sub, new Rectangle(tx, r.Y + S(28), tw, S(20)), Theme.Sub, LeftMid | TextFormatFlags.PathEllipsis);
@@ -286,7 +286,15 @@ namespace ExplorerShorts
         void MoveRow(int from, int to)
         {
             if (from == to || to < 0 || to >= Rows.Count) return;
-            var r = Rows[from]; Rows.RemoveAt(from); Rows.Insert(to, r); sel = to; Show(to); Fire();
+            var r = Rows[from]; Rows.RemoveAt(from); Rows.Insert(to, r);
+            if (PcAboveDivider()) { Rows.RemoveAt(to); Rows.Insert(from, r); return; } sel = to; Show(to); Fire();
+        }
+
+        // "Dieser PC" lässt Windows nicht über die angehefteten Ordner.
+        bool PcAboveDivider()
+        {
+            int pc = Rows.FindIndex(x => !x.Divider && x.E.Clsid == Nav.ThisPc);
+            return pc >= 0 && pc < Rows.FindIndex(x => x.Divider);
         }
 
         void Show(int i)
@@ -297,7 +305,7 @@ namespace ExplorerShorts
             else if (r.Bottom > y + p.ClientSize.Height) p.AutoScrollPosition = new Point(0, r.Bottom - p.ClientSize.Height);
         }
 
-        void Toggle(int i) { Rows[i].Visible = !Rows[i].Visible; Fire(); }
+        void Toggle(int i) { Rows[i].Visible = !Rows[i].Visible; if (Rows[i].Visible) Rows[i].InPins = false; Fire(); }
 
         protected override bool IsInputKey(Keys k)
         {
@@ -366,6 +374,15 @@ namespace ExplorerShorts
             FlatAppearance.MouseOverBackColor = p ? ControlPaint.Light(Theme.Accent, 0.3f) : Theme.CardHover;
         }
         protected override void OnEnabledChanged(EventArgs e) { Restyle(); base.OnEnabledChanged(e); }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            if (Enabled) return;
+            // Windows zeichnet deaktivierte Schrift im dunklen Design fast schwarz.
+            var r = Rectangle.Inflate(ClientRectangle, -2, -2);
+            using (var b = new SolidBrush(BackColor)) e.Graphics.FillRectangle(b, r);
+            TextRenderer.DrawText(e.Graphics, Text, Font, r, Theme.Sub, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        }
     }
 
     class MainForm : Form
@@ -376,13 +393,13 @@ namespace ExplorerShorts
         readonly float dpi;
         readonly NavList list;
         readonly Panel pane = new Panel();
-        readonly FlatBtn apply, reset, add, server;
+        readonly FlatBtn apply, reset, add, server, pin;
         readonly CheckBox keep, restart;
         readonly Label status = new Label();
         List<string> startOrder = new List<string>();
         readonly List<string> removed = new List<string>();
         Config config;
-        bool busy;
+        bool busy, forceOrder;
 
         int S(double v) { return (int)Math.Round(v * dpi); }
 
@@ -396,7 +413,7 @@ namespace ExplorerShorts
             BackColor = Theme.Back; ForeColor = Theme.Text;
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch (Exception) { }
             var area = Screen.PrimaryScreen.WorkingArea;
-            ClientSize = new Size(Math.Min(S(620), area.Width - S(20)), Math.Min(S(720), area.Height - S(60)));
+            ClientSize = new Size(Math.Min(S(640), area.Width - S(20)), Math.Min(S(740), area.Height - S(60)));
             MinimumSize = new Size(Math.Min(S(520), area.Width), Math.Min(S(440), area.Height));
             StartPosition = FormStartPosition.CenterScreen;
 
@@ -422,7 +439,8 @@ namespace ExplorerShorts
             add = Btn("Ordner hinzufügen …", false); add.Click += (s, e) => AddFolder();
             server = Btn("Nur Servernamen zeigen", false); server.Click += (s, e) => ServerNames();
             var tools = Flow(); tools.Margin = new Padding(0, S(10), 0, S(8));
-            tools.Controls.Add(add); tools.Controls.Add(server);
+            pin = Btn("Clouds anheften", false); pin.Click += (s, e) => PinClouds();
+            tools.Controls.Add(add); tools.Controls.Add(pin); tools.Controls.Add(server);
             root.Controls.Add(tools, 0, 3);
 
             keep = Check("Änderungen dauerhaft halten (Nextcloud setzt sie sonst beim Start zurück)");
@@ -454,8 +472,9 @@ namespace ExplorerShorts
 
         void FitList()
         {
+            if (list == null) return;
             list.Height = list.Total;
-            list.Width = pane.ClientSize.Width - (pane.VerticalScroll.Visible ? S(6) : 0);
+            list.Width = pane.Width - (list.Total > pane.Height ? SystemInformation.VerticalScrollBarWidth + S(6) : 0);
         }
 
         protected override void OnHandleCreated(EventArgs e)
@@ -491,20 +510,25 @@ namespace ExplorerShorts
             foreach (var e in Nav.Scan())
             {
                 if (!divider && !e.Top) { list.Rows.Add(new Row()); divider = true; }
+                var saved = config.Find(e.Id);
+                bool pinned = saved != null && saved.InPins && !e.Visible;
                 list.Rows.Add(new Row
                 {
+                    InPins = pinned, WasInPins = pinned,
                     E = e, Name = e.Name, Icon = e.Icon, Visible = e.Visible,
                     Image = e.Kind == Kind.System ? Icons.FromClsid(e.Clsid) : Icons.FromResource(e.Icon) ?? Icons.FromClsid(e.Clsid)
                 });
             }
             if (!divider) list.Rows.Add(new Row());
             startOrder = Order();
+            var pc = config.Find(Nav.ThisPc);
+            forceOrder = pc != null && pc.Sort.HasValue; // Reihenfolge aus Version 1.0 neu schreiben
             keep.Checked = config.KeepAlive;
             list.Reload(); FitList(); UpdateState();
         }
 
         List<string> Order() { return list.Rows.Select(r => r.Divider ? "-" : r.E.Id).ToList(); }
-        bool Moved() { return !Order().SequenceEqual(startOrder); }
+        bool Moved() { return forceOrder || !Order().SequenceEqual(startOrder); }
         bool Dirty() { return Moved() || removed.Count > 0 || list.Rows.Any(r => r.Changed) || (config.Items.Count > 0 && keep.Checked != config.KeepAlive); }
 
         void UpdateState()
@@ -514,13 +538,24 @@ namespace ExplorerShorts
             apply.Enabled = d && !busy;
             reset.Enabled = !busy && config.Items.Count > 0;
             server.Visible = ServerPlan().Count > 0;
-            if (!busy) status.Text = d ? "Noch nicht übernommen" : "";
+            int cut = list.Rows.FindIndex(r => r.Divider);
+            pin.Visible = Clouds().Count() > 1;
+            bool two = list.Rows.Take(cut).Count(r => r.E.Kind == Kind.Cloud && r.Visible) > 1;
+            if (!busy) status.Text = two ? "Oben zeigt Windows nur eine Cloud" : d ? "Noch nicht übernommen" : "";
+        }
+
+        IEnumerable<Row> Clouds() { return list.Rows.Where(r => !r.Divider && r.E.Kind == Kind.Cloud && r.Visible); }
+
+        void PinClouds()
+        {
+            foreach (var r in Clouds().ToList()) { r.InPins = true; r.Visible = false; }
+            list.Invalidate(); UpdateState();
         }
 
         Dictionary<Row, string> ServerPlan()
         {
             var plan = new Dictionary<Row, string>();
-            foreach (var r in list.Rows.Where(r => !r.Divider && r.E.Kind == Kind.Cloud))
+            foreach (var r in list.Rows.Where(r => !r.Divider && r.E.Kind == Kind.Cloud && !r.InPins))
             {
                 string n = Nav.ServerFirst(r.Name, false);
                 if (n != null) plan[r] = n;
@@ -582,7 +617,9 @@ namespace ExplorerShorts
                 {
                     r.IconReset = true; r.Icon = cfg.OrigIcon; r.Image = Icons.FromResource(r.Icon); list.Invalidate(); UpdateState();
                 });
-            m.Items.Add(r.Visible ? "Ausblenden" : "Einblenden", null, (s, e) => { r.Visible = !r.Visible; list.Invalidate(); UpdateState(); });
+            m.Items.Add(r.Visible ? "Ausblenden" : "Einblenden", null, (s, e) => { r.Visible = !r.Visible; if (r.Visible) r.InPins = false; list.Invalidate(); UpdateState(); });
+            if (r.E.Kind == Kind.Cloud && !r.InPins)
+                m.Items.Add("Bei den angehefteten Ordnern zeigen", null, (s, e) => { r.InPins = true; r.Visible = false; list.Invalidate(); UpdateState(); });
             if (r.E.Kind == Kind.Own)
                 m.Items.Add("Aus der Seitenleiste entfernen", null, (s, e) =>
                 {
@@ -629,6 +666,17 @@ namespace ExplorerShorts
                 foreach (var r in list.Rows.Where(x => x.Changed))
                 {
                     var i = Item(r);
+                    if (r.InPins != r.WasInPins)
+                    {
+                        if (Pins.Set(r.E.Path, r.InPins)) i.InPins = r.InPins;
+                        else if (r.InPins)
+                        {
+                            // Nur ausblenden, was wirklich angeheftet ist.
+                            errors.Add(r.E.Path + ": Anheften hat nicht geklappt. Der Eintrag bleibt, wie er war.");
+                            r.InPins = false; r.Visible = r.E.Visible;
+                        }
+                        else { i.InPins = false; errors.Add(r.E.Path + ": bitte im Explorer selbst lösen (Rechtsklick auf den angehefteten Ordner)."); }
+                    }
                     if (r.NameReset) { Nav.ResetName(i, r.E.Clsid); i.Name = null; }
                     else if (r.IsNew || r.Name != r.E.Name) i.Name = r.Name;
                     if (r.IconReset) { Nav.ResetIcon(i, r.E.Clsid); i.Icon = null; }
@@ -637,9 +685,11 @@ namespace ExplorerShorts
                 }
                 if (moved)
                 {
+                    Nav.FreeThisPc(config);
                     int cut = list.Rows.FindIndex(r => r.Divider);
+                    int pc = list.Rows.FindIndex(r => !r.Divider && r.E.Clsid == Nav.ThisPc) - cut - 1;
                     for (int n = 0; n < list.Rows.Count; n++)
-                        if (n != cut) Item(list.Rows[n]).Sort = n < cut ? Nav.TopEnd - (cut - 1 - n) : Nav.BottomStart + 2 * (n - cut - 1);
+                        if (n != cut && n - cut - 1 != pc) Item(list.Rows[n]).Sort = n < cut ? Nav.TopEnd - (cut - 1 - n) : Nav.BottomSort(n - cut - 1, pc);
                 }
                 config.KeepAlive = keep.Checked;
                 config.Save();          // zuerst speichern: der Wächter liest dieselbe Datei
