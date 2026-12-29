@@ -288,23 +288,7 @@ namespace ExplorerShorts
             if (from == to || to < 0 || to >= Rows.Count) return;
             var r = Rows[from]; Rows.RemoveAt(from); Rows.Insert(to, r);
             if (PcAboveDivider()) { Rows.RemoveAt(to); Rows.Insert(from, r); return; }
-            sel = to; Settle(); Show(sel); Fire();
-        }
-
-        /// <summary>
-        /// Bei mehreren Clouds hält der Explorer sie nicht gemeinsam über den angehefteten Ordnern.
-        /// Die Liste zeigt sie deshalb dort, wo sie landen: direkt darunter.
-        /// </summary>
-        public void Settle()
-        {
-            var clouds = Rows.Where(r => !r.Divider && r.E.Kind == Kind.Cloud && r.Visible).ToList();
-            int cut = Rows.FindIndex(r => r.Divider);
-            var up = Rows.Take(cut).Where(clouds.Contains).ToList();
-            if (clouds.Count < 2 || up.Count == 0) return;
-            var picked = sel >= 0 && sel < Rows.Count ? Rows[sel] : null;
-            foreach (var r in up) Rows.Remove(r);
-            Rows.InsertRange(Rows.FindIndex(r => r.Divider) + 1, up);
-            if (picked != null) sel = Rows.IndexOf(picked);
+            sel = to; Show(sel); Fire();
         }
 
         // "Dieser PC" lässt Windows nicht über die angehefteten Ordner.
@@ -322,7 +306,7 @@ namespace ExplorerShorts
             else if (r.Bottom > y + p.ClientSize.Height) p.AutoScrollPosition = new Point(0, r.Bottom - p.ClientSize.Height);
         }
 
-        void Toggle(int i) { Rows[i].Visible = !Rows[i].Visible; if (Rows[i].Visible) Rows[i].InPins = false; Settle(); Fire(); }
+        void Toggle(int i) { Rows[i].Visible = !Rows[i].Visible; if (Rows[i].Visible) Rows[i].InPins = false; Fire(); }
 
         protected override bool IsInputKey(Keys k)
         {
@@ -425,7 +409,7 @@ namespace ExplorerShorts
             Theme.Load();
             using (var g = Graphics.FromHwnd(IntPtr.Zero)) dpi = g.DpiX / 96f;
             AutoScaleMode = AutoScaleMode.None;
-            Text = "ExplorerShorts";
+            Text = "ExplorerShorts " + Program.Version;
             Font = new Font("Segoe UI", 10f);
             BackColor = Theme.Back; ForeColor = Theme.Text;
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch (Exception) { }
@@ -524,7 +508,7 @@ namespace ExplorerShorts
             removed.Clear();
             list.Rows.Clear();
             bool divider = false;
-            foreach (var e in Nav.Scan())
+            foreach (var e in Nav.Merge(config))
             {
                 if (!divider && !e.Top) { list.Rows.Add(new Row()); divider = true; }
                 var saved = config.Find(e.Id);
@@ -537,10 +521,10 @@ namespace ExplorerShorts
                 });
             }
             if (!divider) list.Rows.Add(new Row());
-            list.Settle();
             startOrder = Order();
             var pc = config.Find(Nav.ThisPc);
             forceOrder = pc != null && pc.Sort.HasValue; // Reihenfolge aus Version 1.0 neu schreiben
+            if (NeedProxy().Any()) forceOrder = true;
             keep.Checked = config.KeepAlive;
             list.Reload(); FitList(); UpdateState();
         }
@@ -557,7 +541,13 @@ namespace ExplorerShorts
             reset.Enabled = !busy && config.Items.Count > 0;
             server.Visible = ServerPlan().Count > 0;
             pin.Visible = Clouds().Count() > 1;
-            if (!busy) status.Text = d ? "Noch nicht übernommen" : Clouds().Count() > 1 ? "Mehrere Clouds stehen immer unten" : "";
+            if (!busy) status.Text = d ? "Noch nicht übernommen" : "";
+        }
+
+        /// <summary>Cloud-Anbieter, die oben stehen sollen: Das geht nur über einen eigenen Eintrag auf denselben Ordner.</summary>
+        IEnumerable<Row> NeedProxy()
+        {
+            return list.Rows.TakeWhile(r => !r.Divider).Where(r => r.E.CloudApi && r.Visible && (config.Find(r.E.Id) == null || config.Find(r.E.Id).Proxy == null));
         }
 
         IEnumerable<Row> Clouds() { return list.Rows.Where(r => !r.Divider && r.E.Kind == Kind.Cloud && r.Visible); }
@@ -633,7 +623,7 @@ namespace ExplorerShorts
                 {
                     r.IconReset = true; r.Icon = cfg.OrigIcon; r.Image = Icons.FromResource(r.Icon); list.Invalidate(); UpdateState();
                 });
-            m.Items.Add(r.Visible ? "Ausblenden" : "Einblenden", null, (s, e) => { r.Visible = !r.Visible; if (r.Visible) r.InPins = false; list.Settle(); list.Invalidate(); UpdateState(); });
+            m.Items.Add(r.Visible ? "Ausblenden" : "Einblenden", null, (s, e) => { r.Visible = !r.Visible; if (r.Visible) r.InPins = false; list.Invalidate(); UpdateState(); });
             if (r.E.Kind == Kind.Cloud && !r.InPins)
                 m.Items.Add("Bei den angehefteten Ordnern zeigen", null, (s, e) => { r.InPins = true; r.Visible = false; list.Invalidate(); UpdateState(); });
             if (r.E.Kind == Kind.Own)
@@ -679,6 +669,7 @@ namespace ExplorerShorts
                     Nav.DeleteOwn(id.Substring(4));
                     if (i != null) config.Items.Remove(i);
                 }
+                foreach (var r in NeedProxy().ToList()) Item(r).Proxy = Guid.NewGuid().ToString("B").ToUpperInvariant();
                 foreach (var r in list.Rows.Where(x => x.Changed))
                 {
                     var i = Item(r);

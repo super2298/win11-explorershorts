@@ -13,7 +13,7 @@ using Microsoft.Win32.SafeHandles;
 
 [assembly: AssemblyTitle("ExplorerShorts")]
 [assembly: AssemblyProduct("ExplorerShorts")]
-[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.3.0.0")]
 
 namespace ExplorerShorts
 {
@@ -29,7 +29,7 @@ namespace ExplorerShorts
 
     static class Program
     {
-        public const string Version = "1.2.0";
+        public const string Version = "1.3.0";
         const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
         const string QuitEvent = @"Local\ExplorerShorts.Quit";
         const string AgentMutex = @"Local\ExplorerShorts.Agent";

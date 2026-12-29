@@ -26,6 +26,8 @@ namespace ExplorerShorts
         public bool? Visible { get; set; }
         /// <summary>Steht statt als eigener Eintrag bei den angehefteten Ordnern.</summary>
         public bool InPins { get; set; }
+        /// <summary>CLSID des eigenen Eintrags, der einen Cloud-Anbieter-Eintrag vertritt (siehe Nav.Merge).</summary>
+        public string Proxy { get; set; }
         // Werte vor der ersten Änderung, für "Zurücksetzen"
         public bool HasOrig { get; set; }
         public string OrigName { get; set; }
@@ -81,6 +83,8 @@ namespace ExplorerShorts
         public bool Visible;
         public int Sort;
         public bool CanRename;
+        /// <summary>Bei Windows als Cloud-Anbieter angemeldet. Solche Einträge schiebt der Explorer immer nach unten.</summary>
+        public bool CloudApi;
         public bool Top { get { return Sort < Nav.BottomStart; } }
     }
 
@@ -98,7 +102,7 @@ namespace ExplorerShorts
         public const string AppName = "ExplorerShorts";
 
         // Start = 0x40, Galerie = 0x41, OneDrive = 0x42: über den angehefteten Ordnern. Ab 0x48: darunter.
-        public const int TopEnd = 0x42;
+        public const int TopEnd = 0x41;
         public const int BottomStart = 0x48;
 
         public const string ThisPc = "{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
@@ -228,11 +232,41 @@ namespace ExplorerShorts
                     list.Add(new Entry
                     {
                         Id = id, Kind = own ? Kind.Own : Kind.Cloud, Clsid = clsid, Path = NormPath(path), Name = name, Icon = icon,
-                        Visible = (int)pin != 0, Sort = SortOf(ClassValue(clsid, "", SortName), 0x4E), CanRename = true
+                        Visible = (int)pin != 0, Sort = SortOf(ClassValue(clsid, "", SortName), 0x4E), CanRename = true, CloudApi = root != null
                     });
                 }
             }
+            return Ordered(list);
+        }
+
+        static List<Entry> Ordered(List<Entry> list)
+        {
             return list.Select((e, i) => new { e, i }).OrderBy(x => x.e.Sort).ThenBy(x => x.i).Select(x => x.e).ToList();
+        }
+
+        /// <summary>Wie Scan, fasst aber einen Cloud-Eintrag und seinen Stellvertreter zu einer Zeile zusammen.</summary>
+        public static List<Entry> Merge(Config c)
+        {
+            var list = Scan();
+            foreach (var i in c.Items.Where(x => x.Proxy != null))
+            {
+                var own = list.FirstOrDefault(x => string.Equals(x.Id, "own:" + i.Proxy, StringComparison.OrdinalIgnoreCase));
+                var cloud = list.FirstOrDefault(x => string.Equals(x.Id, i.Id, StringComparison.OrdinalIgnoreCase));
+                if (own == null) continue;
+                list.Remove(own);
+                if (cloud == null) continue;
+                cloud.Name = own.Name; cloud.Icon = own.Icon; cloud.Sort = own.Sort; cloud.Visible = own.Visible;
+            }
+            return Ordered(list);
+        }
+
+        static ItemConfig ProxyOf(ItemConfig i)
+        {
+            return new ItemConfig
+            {
+                Id = "own:" + i.Proxy, Kind = Kind.Own, Clsid = i.Proxy, Path = i.Path, Name = i.Name ?? i.OrigName ?? System.IO.Path.GetFileName(i.Path),
+                Icon = i.Icon ?? i.OrigIcon, Sort = i.Sort ?? 0x41, Visible = i.Visible ?? true
+            };
         }
 
         // ---------- Schreiben (nur bei echter Abweichung) ----------
@@ -382,7 +416,7 @@ namespace ExplorerShorts
         {
             bool ch = false;
             var now = Scan();
-            foreach (var i in c.Items)
+            foreach (var i in c.Items.Concat(c.Items.Where(x => x.Proxy != null && Directory.Exists(x.Path)).Select(ProxyOf)))
             {
                 try
                 {
@@ -392,7 +426,8 @@ namespace ExplorerShorts
                     if (!string.IsNullOrEmpty(i.Name)) ch |= WriteName(i, clsid, i.Name);
                     if (!string.IsNullOrEmpty(i.Icon)) ch |= WriteIcon(i, clsid, i.Icon);
                     if (i.Sort.HasValue) ch |= WriteDword(i, clsid, SortName, i.Sort.Value);
-                    if (i.Visible.HasValue) ch |= WriteDword(i, clsid, Pinned, i.Visible.Value ? 1 : 0);
+                    if (i.Proxy != null && Directory.Exists(i.Path)) ch |= WriteDword(i, clsid, Pinned, 0);
+                    else if (i.Visible.HasValue) ch |= WriteDword(i, clsid, Pinned, i.Visible.Value ? 1 : 0);
                 }
                 catch (Exception ex)
                 {
@@ -428,6 +463,7 @@ namespace ExplorerShorts
                 try
                 {
                     if (i.Kind == Kind.Own) { DeleteOwn(i.Clsid); continue; }
+                    if (i.Proxy != null) DeleteOwn(i.Proxy);
                     if (i.InPins && !Pins.Set(i.Path, false)) errors.Add(i.Path + ": bitte im Explorer selbst lösen (Rechtsklick)");
                     string clsid = Resolve(i, now);
                     if (clsid == null || !i.HasOrig) continue;
@@ -435,7 +471,7 @@ namespace ExplorerShorts
                         foreach (var b in i.Kind == Kind.System ? new[] { Classes } : new[] { Classes, ClassesWow })
                         {
                             if (i.Sort.HasValue) Restore(u, b + clsid, SortName, i.OrigSort);
-                            if (i.Visible.HasValue) Restore(u, b + clsid, Pinned, i.OrigPinned);
+                            if (i.Visible.HasValue || i.Proxy != null) Restore(u, b + clsid, Pinned, i.OrigPinned);
                         }
                     ResetName(i, clsid);
                     ResetIcon(i, clsid);

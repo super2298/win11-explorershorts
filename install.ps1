@@ -4,7 +4,10 @@
 & {
     $ErrorActionPreference = 'Stop'
     $ProgressPreference = 'SilentlyContinue'
-    $base = 'https://raw.githubusercontent.com/super2298/win11-explorershorts/main/src'
+    # Genauen Stand abfragen: GitHub liefert unter "main" einige Minuten lang noch alte Dateien aus.
+    $ref = 'main'
+    try { $ref = (Invoke-RestMethod 'https://api.github.com/repos/super2298/win11-explorershorts/commits/main' -UseBasicParsing).sha } catch { }
+    $base = "https://raw.githubusercontent.com/super2298/win11-explorershorts/$ref/src"
     $dir = Join-Path $env:LOCALAPPDATA 'ExplorerShorts'
     $src = Join-Path $dir 'src'
     $exe = Join-Path $dir 'ExplorerShorts.exe'
@@ -31,7 +34,9 @@
         Get-Process ExplorerShorts -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe } | Stop-Process -Force
         Start-Sleep -Milliseconds 500
     }
-    Move-Item $new $exe -Force
+    try { Move-Item $new $exe -Force }
+    catch { Write-Host 'ExplorerShorts laeuft noch. Bitte schliessen und die Zeile noch einmal ausfuehren.' -ForegroundColor Red; return }
+    $version = (Get-Item $exe).VersionInfo.FileVersion
 
     $ws = New-Object -ComObject WScript.Shell
     $lnk = $ws.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Programs')) 'ExplorerShorts.lnk'))
@@ -45,7 +50,7 @@
             Start-Process $exe '--agent'
         }
         Start-Process $exe
-        Write-Host 'Fertig. ExplorerShorts steht auch im Startmenue.' -ForegroundColor Green
+        Write-Host "Fertig: ExplorerShorts $version. Das Programm steht auch im Startmenue." -ForegroundColor Green
     } catch {
         Write-Host "Windows hat den Start verhindert: $($_.Exception.Message)" -ForegroundColor Yellow
         $sac = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy' -ErrorAction SilentlyContinue).VerifiedAndReputablePolicyState
