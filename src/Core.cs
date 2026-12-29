@@ -463,11 +463,24 @@ namespace ExplorerShorts
         public static bool Apply(Config c, List<string> errors)
         {
             bool ch = false;
-            foreach (var i in c.Items.Where(x => x.Proxy != null && Directory.Exists(x.Path)))
-                try { EnsureLink(i); }
-                catch (Exception ex) { if (errors != null) errors.Add((i.Name ?? i.Path) + ": " + ex.Message); }
             var now = Scan();
-            foreach (var i in c.Items.Concat(c.Items.Where(x => x.Proxy != null && Directory.Exists(x.Path)).Select(ProxyOf)))
+            // Vertreter nur, solange der Client den Ordner wirklich als Cloud-Anbieter angemeldet hat.
+            // Konto entfernt oder virtuelle Dateien aus: Vertreter und Verknüpfung verschwinden wieder.
+            var active = new HashSet<ItemConfig>();
+            foreach (var i in c.Items.Where(x => x.Proxy != null))
+                try
+                {
+                    var e = now.FirstOrDefault(x => string.Equals(x.Id, i.Id, StringComparison.OrdinalIgnoreCase));
+                    if (e != null && e.CloudApi && Directory.Exists(i.Path)) { active.Add(i); EnsureLink(i); }
+                    else
+                    {
+                        ch |= now.Any(x => string.Equals(x.Id, "own:" + i.Proxy, StringComparison.OrdinalIgnoreCase));
+                        DeleteOwn(i.Proxy);
+                        DeleteLink(i);
+                    }
+                }
+                catch (Exception ex) { if (errors != null) errors.Add((i.Name ?? i.Path) + ": " + ex.Message); }
+            foreach (var i in c.Items.Concat(active.Select(ProxyOf).ToList()))
             {
                 try
                 {
@@ -478,7 +491,8 @@ namespace ExplorerShorts
                     if (!string.IsNullOrEmpty(i.Name)) ch |= WriteName(i, clsid, i.Name);
                     if (!string.IsNullOrEmpty(i.Icon)) ch |= WriteIcon(i, clsid, i.Icon);
                     if (i.Sort.HasValue) ch |= WriteDword(i, clsid, SortName, i.Sort.Value);
-                    if (i.Proxy != null && Directory.Exists(i.Path)) ch |= WriteDword(i, clsid, Pinned, 0);
+                    if (active.Contains(i)) ch |= WriteDword(i, clsid, Pinned, 0);
+                    else if (i.Proxy != null) ch |= WriteDword(i, clsid, Pinned, i.Visible ?? true ? 1 : 0);
                     else if (i.Visible.HasValue) ch |= WriteDword(i, clsid, Pinned, i.Visible.Value ? 1 : 0);
                 }
                 catch (Exception ex)
