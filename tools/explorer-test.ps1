@@ -1,6 +1,7 @@
 # Probiert aus, wo der Explorer verschiedene Eintraege in der Seitenleiste anzeigt.
 # Legt dafuer kurz Testeintraege an, startet den Explorer mehrmals neu und raeumt danach wieder auf.
-# Ergebnis: %APPDATA%\ExplorerShorts\test.txt (bleibt auf dem PC, wird nirgends hochgeladen)
+# Fotografiert jeweils nur den linken Teil des Explorer-Fensters.
+# Ergebnis: test.txt und test-0.png bis test-9.png in %APPDATA%\ExplorerShorts (das Skript laedt nichts hoch)
 & {
     $ErrorActionPreference = 'Stop'
     Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
@@ -56,44 +57,62 @@
         Start-Sleep -Seconds 4
     }
 
-    $A = [System.Windows.Automation.AutomationElement]
-    $T = [System.Windows.Automation.TreeScope]
-    function Cond($prop, $val) { New-Object System.Windows.Automation.PropertyCondition($prop, $val) }
-
-    function ReadPane {
-        Start-Process explorer.exe 'shell:MyComputerFolder'
-        $win = $null; $items = $null; $last = -1
-        for ($i = 0; $i -lt 30; $i++) {
-            Start-Sleep -Milliseconds 500
-            try {
-                $win = $A::RootElement.FindFirst($T::Children, (Cond $A::ClassNameProperty 'CabinetWClass'))
-                if (-not $win) { continue }
-                $tree = $win.FindFirst($T::Descendants, (Cond $A::ClassNameProperty 'SysTreeView32'))
-                if (-not $tree) { continue }
-                $items = $tree.FindAll($T::Descendants, (Cond $A::ControlTypeProperty ([System.Windows.Automation.ControlType]::TreeItem)))
-                if ($items.Count -gt 5 -and $items.Count -eq $last) { break }
-                $last = $items.Count
-            } catch { }
-        }
-        $rows = @()
-        if ($items) {
-            foreach ($e in $items) {
-                try {
-                    $b = $e.Current.BoundingRectangle
-                    if (-not $b.IsEmpty) { $rows += New-Object PSObject -Property @{ Name = $e.Current.Name; Y = [int]$b.Y; H = [int]$b.Height } }
-                } catch { }
-            }
-        }
-        if ($win) { try { $win.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close() } catch { } }
-        return ($rows | Sort-Object Y)
-    }
+    Add-Type -AssemblyName System.Drawing
+    Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @"
+using System; using System.Drawing; using System.Drawing.Imaging; using System.Runtime.InteropServices; using System.Threading;
+public static class EsShot {
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr FindWindow(string c, string t);
+  [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);
+  [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint f);
+  [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int c);
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
+  [StructLayout(LayoutKind.Sequential)] struct RECT { public int L, T, R, B; }
+  public static IntPtr Find() { return FindWindow("CabinetWClass", null); }
+  public static void Close(IntPtr h) { PostMessage(h, 0x10, IntPtr.Zero, IntPtr.Zero); }
+  // Fotografiert nur den linken Teil des Explorer-Fensters.
+  public static string Take(IntPtr h, string file) {
+    IntPtr old = SetThreadDpiAwarenessContext(new IntPtr(-4));
+    try {
+      ShowWindow(h, 9);
+      int sh = GetSystemMetrics(1), sw = GetSystemMetrics(0);
+      SetWindowPos(h, new IntPtr(-1), 0, 0, Math.Min(sw, 1800), sh - 100, 0x40);
+      Thread.Sleep(2500);
+      RECT r; GetWindowRect(h, out r);
+      int w = Math.Min(700, r.R - r.L), hh = r.B - r.T;
+      using (var b = new Bitmap(w, hh)) {
+        using (var g = Graphics.FromImage(b)) g.CopyFromScreen(r.L, r.T, 0, 0, new Size(w, hh));
+        using (var k = new Bitmap(b, w / 2, hh / 2)) k.Save(file, ImageFormat.Png);
+      }
+      return w + "x" + hh;
+    } finally { SetThreadDpiAwarenessContext(old); }
+  }
+}
+"@
 
     function Round($title) {
         RestartShell
-        $rows = @(ReadPane)
         Note ''
         Note "== $title"
-        Note (($rows | ForEach-Object { "$($_.Name) [$($_.Y)/$($_.H)]" }) -join ' | ')
+        $nr = $title.Substring(0, 1)
+        try {
+            $h = [IntPtr]::Zero
+            for ($try = 0; $try -lt 3 -and $h -eq [IntPtr]::Zero; $try++) {
+                Start-Process explorer.exe 'shell:MyComputerFolder'
+                for ($i = 0; $i -lt 16 -and $h -eq [IntPtr]::Zero; $i++) { Start-Sleep -Milliseconds 500; $h = [EsShot]::Find() }
+            }
+            if ($h -eq [IntPtr]::Zero) { Note 'Kein Explorer-Fenster gefunden'; return }
+            Start-Sleep -Seconds 2
+            Note ('Bild ' + [EsShot]::Take($h, (Join-Path (Split-Path $out) "test-$nr.png")))
+            try {
+                $names = @([System.Windows.Automation.AutomationElement]::FromHandle($h).FindAll([System.Windows.Automation.TreeScope]::Descendants,
+                    [System.Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.ControlType.ProgrammaticName -eq 'ControlType.TreeItem' } |
+                    ForEach-Object { "$($_.Current.Name) [$([int]$_.Current.BoundingRectangle.Y)]" })
+                Note ($names -join ' | ')
+            } catch { Note "Ablesen: $($_.Exception.Message)" }
+            [EsShot]::Close($h)
+        } catch { Note "Bild: $($_.Exception.Message)" }
     }
 
     if (-not (Test-Path $cfgFile)) { Write-Host 'Keine Einstellungen von ExplorerShorts gefunden.' -ForegroundColor Red; return }
@@ -107,7 +126,7 @@
     $before = @{}
     foreach ($id in $vfs.Clsid, $vfs.Proxy, $plain.Clsid) { $before[$id] = $R::GetValue("$cls\$id", $pin, $null) }
 
-    Write-Host 'Der Test dauert ungefaehr zwei Minuten. Taskleiste und Explorer verschwinden dabei mehrmals kurz.' -ForegroundColor Cyan
+    Write-Host 'Der Test dauert ungefaehr drei Minuten. Taskleiste und Explorer verschwinden dabei mehrmals kurz.' -ForegroundColor Cyan
     Write-Host 'Bitte solange nichts anklicken.' -ForegroundColor Cyan
     Get-Process ExplorerShorts -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Stop-Process -Force
     Start-Process $exe '--stop' -Wait
